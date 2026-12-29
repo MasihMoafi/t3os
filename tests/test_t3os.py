@@ -1,5 +1,6 @@
 """Tests for the `t3os` command. A local server stands in for GitHub and for the feedback intake."""
 
+import concurrent.futures
 import contextlib
 import http.server
 import importlib.machinery
@@ -450,6 +451,27 @@ class UpdateTests(CommandTests):
         self.assertIn("0.0.11 is out", self.notice(days=3))
         self.publish(OLD)  # withdrawn
         self.assertEqual(self.notice(days=4), "")
+
+    def test_an_overlapping_refresh_keeps_the_acknowledgment(self):
+        self.publish(NEW)
+        write = Path.write_text
+        acknowledgments = []
+
+        def overlap(path, data):
+            if json.loads(data).get("newest") and not acknowledgments:
+                # The refresh has read the old state. Give another writer a chance
+                # to finish before the refresh commits that snapshot.
+                acknowledgments.append(worker.submit(t3os.notice_state, told=time.time()))
+                concurrent.futures.wait(acknowledgments, timeout=0.2)
+            return write(path, data)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
+            with mock.patch.object(Path, "write_text", overlap):
+                self.notice()
+        self.assertIn("told", acknowledgments[0].result())
+        self.assertEqual(self.notice(), "")
+        self.assertEqual(len(self.server.asked), 1)
+        self.assertIn("0.0.2 is out", self.notice(days=1))
 
     def test_notice_does_not_repeat_a_withdrawn_release(self):
         self.publish(NEW)
