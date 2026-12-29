@@ -134,8 +134,16 @@ def tarball(path: Path) -> Copy:
     return Copy(parse_version(read("VERSION") or ""), read)
 
 
-def prune_guides(newest: Release, *, keep_older: bool) -> None:
+def prune_guides(newest: Release, installed: Optional[Release], *, keep_older: bool) -> None:
     """Without the newest guide, keep older guides but never a withdrawn one."""
+    # The bundled guide cannot be pruned. Remember which cached release replaced
+    # it, without letting an old cache override a different installation.
+    rollback = CACHE / "guide-rollback"
+    with contextlib.suppress(OSError):
+        if not installed or number(newest.version) >= number(installed.version):
+            rollback.unlink(missing_ok=True)
+        elif newest.archive().is_file():
+            rollback.write_text(f"{installed.commit} {newest.commit}")
     for old in CACHE.glob("t3os-*.tar.gz"):
         if old == newest.archive():
             continue
@@ -166,10 +174,16 @@ def newest_copy(newest: Optional[Release]) -> Tuple[Copy, str]:
                 part.unlink()
                 note = (f"The file of release {newest.version} did not download. " if status != 200 else
                         f"The file of release {newest.version} does not match its VERSION, so it was not used. ")
-        prune_guides(newest, keep_older=current.release != newest)
+        prune_guides(newest, installed.release, keep_older=current.release != newest)
         if current.release == newest:
             return current, ""
     saved = [copy for copy in map(tarball, CACHE.glob("t3os-*.tar.gz")) if copy.release]
+    if installed.release and saved:
+        with contextlib.suppress(OSError, UnicodeError):
+            rollback = (CACHE / "guide-rollback").read_text()
+            for copy in saved:
+                if copy.release and rollback == f"{installed.release.commit} {copy.release.commit}":
+                    return copy, note
     return max(saved + [installed], key=lambda copy: number(copy.release and copy.release.version)), note
 
 
@@ -630,7 +644,7 @@ def show_update(entries: List[dict]) -> None:
     if newest and ((newest.commit == now.get("commit") and not start)
                    or number(newest.version) < number(now.get("version"))):
         # A release can have been withdrawn even when there is nothing to install.
-        prune_guides(newest, keep_older=True)
+        prune_guides(newest, folder(GUIDE).release, keep_older=True)
         return
     copy, note = newest_copy(newest)
     text = copy.read("UPDATING.md")

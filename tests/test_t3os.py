@@ -182,6 +182,30 @@ class ReleaseTests(CommandTests):
                 self.server.files = {}
                 self.assertIn(advice, self.run_command("guide", "catches")[1].splitlines())
 
+    def test_offline_commands_keep_the_replacement_for_a_withdrawn_installed_guide(self):
+        for name, body in release_files(NEXT).items():
+            (t3os.GUIDE / name).write_text(body)
+        self.history.write_text(json.dumps({**INSTALL, **NEXT._asdict()}) + "\n")
+        self.publish(NEW)
+        self.assertIn("advice from 0.0.2", self.run_command("guide", "catches")[1].splitlines())
+        self.server.files = {}
+        self.assertIn("advice from 0.0.2", self.run_command("guide", "catches")[1].splitlines())
+        self.assertIn("steps from 0.0.2", self.run_command("update")[1].splitlines())
+
+        # The replacement is no longer current if the installed release returns.
+        self.publish(NEXT)
+        self.run_command("update")
+        self.server.files = {}
+        self.assertIn("advice from 0.0.10", self.run_command("guide", "catches")[1].splitlines())
+
+    def test_an_older_archive_alone_does_not_override_the_installed_guide(self):
+        self.publish(NEW)
+        self.run_command("guide")
+        for name, body in release_files(NEXT).items():
+            (t3os.GUIDE / name).write_text(body)
+        self.server.files = {}
+        self.assertIn("advice from 0.0.10", self.run_command("guide", "catches")[1].splitlines())
+
     def test_a_file_that_is_not_the_release_is_not_used(self):
         self.publish(NEW, VERSION=text(NEXT))
         _, out = self.run_command("guide", "catches")
