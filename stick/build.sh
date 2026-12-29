@@ -60,6 +60,12 @@ version=$(field_of version) release_stage=$(field_of stage) commit=$(field_of co
 if [[ $commit =~ ^[0-9a-f]{40}$ ]]; then
   # All files of a tarball have the same date, so an edited file is newer.
   changes=$(find "$here" "$root"/{bin,docs,README.md,UPDATING.md} -name .cache -prune -o -type f ! -name .DS_Store -newer "$root/VERSION" -print)
+  # Only the published release includes a list of the files it started with.
+  if [[ -f $root/build-files ]]; then
+    while IFS= read -r -d '' path; do
+      [[ -f $root/$path ]] || changes+="${changes:+$'\n'}missing: $path"
+    done <"$root/build-files"
+  fi
 elif prefix=$(git -C "$root" rev-parse --show-prefix 2>/dev/null) && [[ -z $prefix ]]; then
   commit=$(git -C "$root" rev-parse HEAD)
   changes=$(git -C "$root" status --porcelain -- stick bin docs README.md UPDATING.md VERSION)
