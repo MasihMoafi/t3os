@@ -192,6 +192,13 @@ class ReleaseTests(CommandTests):
         self.assertIn("advice from 0.0.2", self.run_command("guide", "catches")[1].splitlines())
         self.assertIn("steps from 0.0.2", self.run_command("update")[1].splitlines())
 
+        # A newer listing alone does not make the withdrawn copy usable.
+        later = t3os.Release("0.0.11", "alpha", "d" * 40)
+        self.server.files["/releases/latest/download/VERSION"] = text(later).encode()
+        self.assertIn("advice from 0.0.2", self.run_command("guide", "catches")[1].splitlines())
+        self.server.files = {}
+        self.assertIn("steps from 0.0.2", self.run_command("update")[1].splitlines())
+
         # The replacement is no longer current if the installed release returns.
         self.publish(NEXT)
         self.run_command("update")

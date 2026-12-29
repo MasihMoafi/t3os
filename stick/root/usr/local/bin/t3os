@@ -140,9 +140,9 @@ def prune_guides(newest: Release, installed: Optional[Release], *, keep_older: b
     # it, without letting an old cache override a different installation.
     rollback = CACHE / "guide-rollback"
     with contextlib.suppress(OSError):
-        if not installed or number(newest.version) >= number(installed.version):
+        if not installed or installed == newest:
             rollback.unlink(missing_ok=True)
-        elif newest.archive().is_file():
+        elif number(newest.version) < number(installed.version) and newest.archive().is_file():
             rollback.write_text(f"{installed.commit} {newest.commit}")
     for old in CACHE.glob("t3os-*.tar.gz"):
         if old == newest.archive():
