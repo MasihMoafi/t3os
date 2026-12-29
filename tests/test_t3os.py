@@ -2,6 +2,7 @@
 
 import concurrent.futures
 import contextlib
+import fcntl
 import http.server
 import importlib.machinery
 import importlib.util
@@ -454,21 +455,33 @@ class UpdateTests(CommandTests):
 
     def test_an_overlapping_refresh_keeps_the_acknowledgment(self):
         self.publish(NEW)
-        write = Path.write_text
-        acknowledgments = []
+        write, flock = Path.write_text, fcntl.flock
+        contested = threading.Event()
+        acknowledgment = None
+
+        def observe_lock(file, mode):
+            try:
+                return flock(file, mode | fcntl.LOCK_NB)
+            except BlockingIOError:
+                contested.set()
+                return flock(file, mode)
 
         def overlap(path, data):
-            if json.loads(data).get("newest") and not acknowledgments:
-                # The refresh has read the old state. Give another writer a chance
-                # to finish before the refresh commits that snapshot.
-                acknowledgments.append(worker.submit(t3os.notice_state, told=time.time()))
-                concurrent.futures.wait(acknowledgments, timeout=0.2)
+            nonlocal acknowledgment
+            if json.loads(data).get("newest") and acknowledgment is None:
+                # Let the other writer either commit (old behavior) or reach the
+                # held lock before the refresh writes its snapshot.
+                pending = worker.submit(t3os.notice_state, told=time.time())
+                pending.add_done_callback(lambda _: contested.set())
+                if contested.wait(timeout=5):
+                    acknowledgment = pending
             return write(path, data)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
-            with mock.patch.object(Path, "write_text", overlap):
+            with mock.patch.object(fcntl, "flock", observe_lock), mock.patch.object(Path, "write_text", overlap):
                 self.notice()
-        self.assertIn("told", acknowledgments[0].result())
+        self.assertIsNotNone(acknowledgment, "second writer never contended with the refresh")
+        self.assertIn("told", acknowledgment.result())
         self.assertEqual(self.notice(), "")
         self.assertEqual(len(self.server.asked), 1)
         self.assertIn("0.0.2 is out", self.notice(days=1))
